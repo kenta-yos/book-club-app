@@ -3,12 +3,12 @@
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
-import type { Book, EventWithBook, User } from "@/lib/types";
+import type { Book, EventWithBook, User, Category } from "@/lib/types";
 import { UserHeader } from "@/components/UserHeader";
 import { AdminPageSkeleton } from "@/components/Skeleton";
 import { PullToRefreshWrapper } from "@/components/PullToRefreshWrapper";
 import { toast } from "sonner";
-import { LogOut, AlertTriangle, ChevronDown, ChevronUp, RotateCcw, Trash2 } from "lucide-react";
+import { LogOut, AlertTriangle, ChevronDown, ChevronUp, RotateCcw, Trash2, Plus, Pencil, Tag } from "lucide-react";
 
 const ADMIN_USER_ID = "5a639e0f-b32c-41da-ab61-56c91ddb99b3";
 
@@ -29,6 +29,22 @@ export default function AdminPage() {
   const [submittingCont, setSubmittingCont] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [confirmResetNom, setConfirmResetNom] = useState(false);
+  const [resettingNom, setResettingNom] = useState(false);
+
+  // ユーザー管理
+  const [users, setUsers] = useState<User[]>([]);
+  const [editingUser, setEditingUser] = useState<User | "new" | null>(null);
+  const [userNameInput, setUserNameInput] = useState("");
+  const [userIconInput, setUserIconInput] = useState("");
+  const [savingUser, setSavingUser] = useState(false);
+
+  // カテゴリ管理
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [editingCat, setEditingCat] = useState<Category | "new" | null>(null);
+  const [catNameInput, setCatNameInput] = useState("");
+  const [savingCat, setSavingCat] = useState(false);
+  const [catToDelete, setCatToDelete] = useState<Category | null>(null);
 
   // 削除済み本
   const [deletedBooks, setDeletedBooks] = useState<Book[]>([]);
@@ -50,14 +66,18 @@ export default function AdminPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [booksRes, eventsRes, votesRes] = await Promise.all([
+      const [booksRes, eventsRes, votesRes, usersRes, catsRes] = await Promise.all([
         supabase.from("books").select("*"),
         supabase.from("events").select("*, books(*)").order("event_date", { ascending: false }),
         supabase.from("votes").select("*"),
+        supabase.from("users").select("*").order("user_name"),
+        supabase.from("categories").select("*").order("id"),
       ]);
       const allBooks = booksRes.data || [];
       const allEvents = eventsRes.data || [];
       const allVotes = votesRes.data || [];
+      setUsers(usersRes.data || []);
+      setCategories(catsRes.data || []);
       const usedIds = allEvents.map((e: any) => String(e.book_id));
       const activeVotes = allVotes.filter((v: any) => !usedIds.includes(String(v.book_id)));
       const nomIds = activeVotes.filter((v: any) => v.action === "選出").map((v: any) => String(v.book_id));
@@ -157,6 +177,126 @@ export default function AdminPage() {
       toast.error("削除に失敗しました");
     } finally {
       setDeletedActionId(null);
+    }
+  }
+
+  async function handleResetNominations() {
+    if (!confirmResetNom) return;
+    setResettingNom(true);
+    try {
+      const { error } = await supabase.from("votes").delete().eq("action", "選出");
+      if (error) throw error;
+      toast.success("すべての選出をリセットしました 🧹");
+      setConfirmResetNom(false);
+      await loadData();
+    } catch {
+      toast.error("リセットに失敗しました");
+    } finally {
+      setResettingNom(false);
+    }
+  }
+
+  // ── ユーザー管理 ───────────────────────────────────────────────
+  function openAddUser() {
+    setEditingUser("new");
+    setUserNameInput("");
+    setUserIconInput("");
+  }
+  function openEditUser(u: User) {
+    setEditingUser(u);
+    setUserNameInput(u.user_name);
+    setUserIconInput(u.icon || "");
+  }
+
+  async function handleSaveUser(e: React.FormEvent) {
+    e.preventDefault();
+    const name = userNameInput.trim();
+    const icon = userIconInput.trim() || "👤";
+    if (!name) { toast.warning("名前を入力してください"); return; }
+    setSavingUser(true);
+    try {
+      if (editingUser === "new") {
+        const { error } = await supabase.from("users").insert({ user_name: name, icon });
+        if (error) throw error;
+        toast.success(`「${name}」を追加しました 🎉`);
+      } else if (editingUser) {
+        const oldName = editingUser.user_name;
+        const { error } = await supabase.from("users").update({ user_name: name, icon }).eq("id", editingUser.id);
+        if (error) throw error;
+        // user_name を参照している他テーブルもカスケード更新（user_name が変わった場合のみ）
+        if (oldName !== name) {
+          await Promise.all([
+            supabase.from("votes").update({ user_name: name }).eq("user_name", oldName),
+            supabase.from("memos").update({ user_name: name }).eq("user_name", oldName),
+            supabase.from("access_logs").update({ user_name: name }).eq("user_name", oldName),
+            supabase.from("books").update({ created_by: name }).eq("created_by", oldName),
+          ]);
+        }
+        // 自分自身を編集した場合は localStorage も更新
+        if (currentUser && editingUser.id === currentUser.id) {
+          const updated = { ...currentUser, user_name: name, icon };
+          localStorage.setItem("bookclub_user", JSON.stringify(updated));
+          setCurrentUser(updated);
+        }
+        toast.success(`「${name}」を更新しました ✏️`);
+      }
+      setEditingUser(null);
+      await loadData();
+    } catch {
+      toast.error("保存に失敗しました");
+    } finally {
+      setSavingUser(false);
+    }
+  }
+
+  // ── カテゴリ管理 ───────────────────────────────────────────────
+  function openAddCat() {
+    setEditingCat("new");
+    setCatNameInput("");
+  }
+  function openEditCat(c: Category) {
+    setEditingCat(c);
+    setCatNameInput(c.name);
+  }
+
+  async function handleSaveCategory(e: React.FormEvent) {
+    e.preventDefault();
+    const name = catNameInput.trim();
+    if (!name) { toast.warning("カテゴリ名を入力してください"); return; }
+    setSavingCat(true);
+    try {
+      if (editingCat === "new") {
+        const { error } = await supabase.from("categories").insert({ name });
+        if (error) throw error;
+        toast.success(`カテゴリ「${name}」を追加しました`);
+      } else if (editingCat) {
+        const oldName = editingCat.name;
+        const { error } = await supabase.from("categories").update({ name }).eq("id", editingCat.id);
+        if (error) throw error;
+        // カテゴリ名を参照している本もカスケード更新
+        if (oldName !== name) {
+          await supabase.from("books").update({ category: name }).eq("category", oldName);
+        }
+        toast.success(`カテゴリを「${name}」に更新しました`);
+      }
+      setEditingCat(null);
+      await loadData();
+    } catch {
+      toast.error("保存に失敗しました");
+    } finally {
+      setSavingCat(false);
+    }
+  }
+
+  async function handleDeleteCategory(cat: Category) {
+    setCatToDelete(null);
+    try {
+      const { error } = await supabase.from("categories").delete().eq("id", cat.id);
+      if (error) throw error;
+      toast.success(`カテゴリ「${cat.name}」を削除しました`);
+      await loadData();
+    } catch {
+      toast.error("削除に失敗しました");
     }
   }
 
@@ -274,6 +414,22 @@ export default function AdminPage() {
             className="w-full py-2.5 bg-red-500 text-white text-sm font-medium rounded-xl hover:bg-red-600 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
             {resetting ? "リセット中..." : "投票を一括リセット"}
           </button>
+
+          <hr className="border-gray-100 my-4" />
+
+          <div className="text-xs text-gray-500 bg-gray-50 rounded-lg p-2 mb-3 flex items-start gap-1">
+            <AlertTriangle size={12} className="flex-shrink-0 mt-0.5 text-orange-500" />
+            「選出」のみを削除します。「投票」のデータは保持されます。
+          </div>
+          <label className="flex items-center gap-2 mb-3 cursor-pointer">
+            <input type="checkbox" checked={confirmResetNom} onChange={(e) => setConfirmResetNom(e.target.checked)}
+              className="w-4 h-4 rounded border-gray-300 text-orange-600 focus:ring-orange-500" />
+            <span className="text-sm text-gray-600">全ユーザーの選出リセットを実行します</span>
+          </label>
+          <button onClick={handleResetNominations} disabled={!confirmResetNom || resettingNom}
+            className="w-full py-2.5 bg-orange-500 text-white text-sm font-medium rounded-xl hover:bg-orange-600 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed">
+            {resettingNom ? "リセット中..." : "選出を一括リセット"}
+          </button>
         </div>
 
         {/* Section: 削除済みの本（adminのみ） */}
@@ -354,6 +510,82 @@ export default function AdminPage() {
           </div>
         )}
 
+        {/* Section: メンバー管理（adminのみ） */}
+        {currentUser?.id === ADMIN_USER_ID && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-gray-800">👥 メンバー管理</h3>
+              <button
+                onClick={openAddUser}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 active:scale-95 transition-all"
+              >
+                <Plus size={12} /> 追加
+              </button>
+            </div>
+            {users.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center py-4">メンバーがいません</p>
+            ) : (
+              <ul className="space-y-1">
+                {users.map((u) => (
+                  <li key={u.id} className="flex items-center gap-3 py-2 border-b border-gray-50 last:border-0">
+                    <span className="text-2xl leading-none flex-shrink-0">{u.icon || "👤"}</span>
+                    <span className="flex-1 min-w-0 text-sm font-medium text-gray-800 truncate">{u.user_name}</span>
+                    <button
+                      onClick={() => openEditUser(u)}
+                      className="flex-shrink-0 flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 active:scale-95 transition-all"
+                    >
+                      <Pencil size={12} /> 編集
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Section: カテゴリ管理（adminのみ） */}
+        {currentUser?.id === ADMIN_USER_ID && (
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-gray-800">🏷️ カテゴリ管理</h3>
+              <button
+                onClick={openAddCat}
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-600 border border-blue-200 rounded-lg hover:bg-blue-50 active:scale-95 transition-all"
+              >
+                <Plus size={12} /> 追加
+              </button>
+            </div>
+            {categories.length === 0 ? (
+              <p className="text-sm text-gray-400 text-center py-4">カテゴリがありません</p>
+            ) : (
+              <ul className="space-y-1">
+                {categories.map((c) => (
+                  <li key={c.id} className="flex items-center gap-2 py-2 border-b border-gray-50 last:border-0">
+                    <Tag size={14} className="text-gray-300 flex-shrink-0" />
+                    <span className="flex-1 min-w-0 text-sm font-medium text-gray-800 truncate">{c.name}</span>
+                    <button
+                      onClick={() => openEditCat(c)}
+                      className="flex-shrink-0 flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 active:scale-95 transition-all"
+                    >
+                      <Pencil size={12} /> 編集
+                    </button>
+                    <button
+                      onClick={() => setCatToDelete(c)}
+                      className="flex-shrink-0 flex items-center justify-center w-8 h-8 text-red-500 border border-red-200 rounded-lg hover:bg-red-50 active:scale-95 transition-all"
+                      aria-label="削除"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[11px] text-gray-400 mt-3">
+              カテゴリ名を変更すると、そのカテゴリの本にも反映されます。
+            </p>
+          </div>
+        )}
+
         {/* Logout */}
         <div className="pb-4">
           <hr className="border-gray-200 mb-4" />
@@ -385,6 +617,125 @@ export default function AdminPage() {
                 className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-sm font-medium hover:bg-red-600 active:scale-[0.98] transition-all"
               >
                 完全削除する
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* メンバー追加・編集モーダル */}
+      {editingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
+            <h3 className="font-bold text-lg text-gray-900 mb-4">
+              {editingUser === "new" ? "メンバーを追加" : "メンバーを編集"}
+            </h3>
+            <form onSubmit={handleSaveUser} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">アイコン（絵文字）</label>
+                <input
+                  type="text"
+                  value={userIconInput}
+                  onChange={(e) => setUserIconInput(e.target.value)}
+                  placeholder="😀"
+                  maxLength={4}
+                  className="w-full px-3 py-2 text-2xl text-center border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">名前</label>
+                <input
+                  type="text"
+                  value={userNameInput}
+                  onChange={(e) => setUserNameInput(e.target.value)}
+                  placeholder="名前を入力"
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
+                />
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 active:scale-[0.98] transition-all disabled:opacity-50"
+                >
+                  {savingUser ? "保存中..." : "保存"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* カテゴリ追加・編集モーダル */}
+      {editingCat && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
+            <h3 className="font-bold text-lg text-gray-900 mb-4">
+              {editingCat === "new" ? "カテゴリを追加" : "カテゴリを編集"}
+            </h3>
+            <form onSubmit={handleSaveCategory} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">カテゴリ名</label>
+                <input
+                  type="text"
+                  value={catNameInput}
+                  onChange={(e) => setCatNameInput(e.target.value)}
+                  placeholder="カテゴリ名を入力"
+                  autoFocus
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  required
+                />
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setEditingCat(null)}
+                  className="flex-1 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCat}
+                  className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 active:scale-[0.98] transition-all disabled:opacity-50"
+                >
+                  {savingCat ? "保存中..." : "保存"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* カテゴリ削除確認モーダル */}
+      {catToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
+            <h3 className="font-bold text-lg text-gray-900 mb-2">カテゴリを削除しますか？</h3>
+            <p className="text-sm text-gray-500 mb-6">
+              「{catToDelete.name}」を一覧から削除します。<br />
+              このカテゴリが付いた本はそのまま残ります（カテゴリ表示のみ残ります）。
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setCatToDelete(null)}
+                className="flex-1 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+              >
+                キャンセル
+              </button>
+              <button
+                onClick={() => handleDeleteCategory(catToDelete)}
+                className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-sm font-medium hover:bg-red-600 active:scale-[0.98] transition-all"
+              >
+                削除する
               </button>
             </div>
           </div>
