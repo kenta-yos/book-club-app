@@ -9,7 +9,7 @@ import { NextEventBanner } from "@/components/NextEventBanner";
 import { BooksPageSkeleton } from "@/components/Skeleton";
 import { PullToRefreshWrapper } from "@/components/PullToRefreshWrapper";
 import { toast } from "sonner";
-import { Plus, X, ExternalLink, Bookmark, Trash2, Loader2, Wand2 } from "lucide-react";
+import { Plus, X, ExternalLink, Bookmark, Trash2, Loader2, Wand2, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const toJSTDate = (utcStr: string) =>
@@ -44,6 +44,11 @@ export default function BooksPage() {
 
   // ── 削除確認モーダル ───────────────────────────────────────────
   const [bookToDelete, setBookToDelete] = useState<Book | null>(null);
+
+  // ── カテゴリ変更モーダル（adminのみ） ─────────────────────────
+  const [bookToEditCat, setBookToEditCat] = useState<Book | null>(null);
+  const [editCatValue, setEditCatValue] = useState("");
+  const [savingBookCat, setSavingBookCat] = useState(false);
 
   // ── 推薦コメント: 選出前にコメントを入力するインラインフォーム ──
   const [pendingNominateBook, setPendingNominateBook] = useState<Book | null>(null);
@@ -263,6 +268,26 @@ export default function BooksPage() {
       loadData();
     } catch {
       toast.error("削除に失敗しました");
+    }
+  }
+
+  // ── カテゴリ変更（adminのみ） ───────────────────────────────────
+  async function handleSaveBookCategory() {
+    if (!bookToEditCat) return;
+    setSavingBookCat(true);
+    try {
+      const { error } = await supabase
+        .from("books")
+        .update({ category: editCatValue || null })
+        .eq("id", String(bookToEditCat.id));
+      if (error) throw error;
+      toast.success(`「${bookToEditCat.title}」のカテゴリを変更しました`);
+      setBookToEditCat(null);
+      loadData();
+    } catch {
+      toast.error("カテゴリの変更に失敗しました");
+    } finally {
+      setSavingBookCat(false);
     }
   }
 
@@ -520,6 +545,16 @@ export default function BooksPage() {
                               )}
                             />
                           </button>
+                          {/* カテゴリ変更ボタン（kentaのみ） */}
+                          {currentUser?.id === "5a639e0f-b32c-41da-ab61-56c91ddb99b3" && (
+                            <button
+                              onClick={() => { setBookToEditCat(book); setEditCatValue(book.category || ""); }}
+                              className="flex-shrink-0 p-1.5 rounded-full hover:bg-blue-50 active:scale-90 transition-all"
+                              aria-label="カテゴリ変更"
+                            >
+                              <Tag size={14} className="text-gray-300 hover:text-blue-400 transition-colors" />
+                            </button>
+                          )}
                           {/* 削除ボタン（kentaのみ） */}
                           {currentUser?.id === "5a639e0f-b32c-41da-ab61-56c91ddb99b3" && (
                             <button
@@ -615,6 +650,47 @@ export default function BooksPage() {
                 className="flex-1 py-2.5 bg-red-500 text-white rounded-xl text-sm font-medium hover:bg-red-600 active:scale-[0.98] transition-all"
               >
                 削除する
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* カテゴリ変更モーダル（adminのみ） */}
+      {bookToEditCat && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/40">
+          <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-sm">
+            <h3 className="font-bold text-lg text-gray-900 mb-1">カテゴリを変更</h3>
+            <p className="text-sm text-gray-500 mb-4 truncate">「{bookToEditCat.title}」</p>
+            <div className="flex flex-wrap gap-2 mb-6">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setEditCatValue(cat)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors",
+                    editCatValue === cat
+                      ? "bg-blue-600 text-white border-blue-600"
+                      : "bg-white text-gray-600 border-gray-200 hover:border-blue-300"
+                  )}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setBookToEditCat(null)}
+                className="flex-1 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+              >
+                キャンセル
+              </button>
+              <button
+                onClick={handleSaveBookCategory}
+                disabled={savingBookCat}
+                className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-medium hover:bg-blue-700 active:scale-[0.98] transition-all disabled:opacity-50"
+              >
+                {savingBookCat ? "保存中..." : "保存"}
               </button>
             </div>
           </div>
