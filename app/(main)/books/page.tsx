@@ -318,15 +318,22 @@ export default function BooksPage() {
   }
 
   // ── 削除済みの本: 復元 ─────────────────────────────────────────
+  // 復元は「復元した人による再登録」とみなし、登録日(created_at)を現在時刻に、
+  // 登録者(created_by)を復元操作したユーザーに更新して最新扱いで一覧に戻す
+  // （そうしないと古い登録日のまま50冊上限で即再アーカイブされてしまうため）
   async function handleRestore(book: Book) {
     setDeletedActionId(String(book.id));
     try {
       const { error } = await supabase
         .from("books")
-        .update({ deleted_at: null })
+        .update({
+          deleted_at: null,
+          created_at: new Date().toISOString(),
+          created_by: currentUser?.user_name || book.created_by || null,
+        })
         .eq("id", String(book.id));
       if (error) throw error;
-      toast.success(`「${book.title}」を復元しました`);
+      toast.success(`「${book.title}」を復元しました（最新として一覧に戻りました）`);
       await loadData();
     } catch {
       toast.error("復元に失敗しました");

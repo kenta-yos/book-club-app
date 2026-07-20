@@ -53,7 +53,8 @@ export type Database = {
           author?: string;
           category?: string;
           url?: string;
-          created_by?: string;
+          created_by?: string | null;
+          created_at?: string;
           deleted_at?: string | null;
         };
       };
