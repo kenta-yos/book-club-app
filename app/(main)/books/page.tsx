@@ -9,7 +9,7 @@ import { NextEventBanner } from "@/components/NextEventBanner";
 import { BooksPageSkeleton } from "@/components/Skeleton";
 import { PullToRefreshWrapper } from "@/components/PullToRefreshWrapper";
 import { toast } from "sonner";
-import { Plus, X, ExternalLink, Bookmark, Trash2, Loader2, Wand2, Tag } from "lucide-react";
+import { Plus, X, ExternalLink, Bookmark, Trash2, Loader2, Wand2, Tag, User as UserIcon, CalendarDays } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const toJSTDate = (utcStr: string) =>
@@ -527,6 +527,22 @@ export default function BooksPage() {
                             )}
                             {book.author && (
                               <p className="text-xs text-gray-400 mt-1">{book.author}</p>
+                            )}
+                            {(book.created_by || book.created_at) && (
+                              <p className="text-[11px] text-gray-400 mt-1.5 flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
+                                {book.created_by && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <UserIcon size={11} className="opacity-70" />
+                                    {book.created_by}
+                                  </span>
+                                )}
+                                {book.created_at && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <CalendarDays size={11} className="opacity-70" />
+                                    {toJSTDate(book.created_at).replace(/-/g, "/")}
+                                  </span>
+                                )}
+                              </p>
                             )}
                           </div>
                           {/* 気になるボタン */}
