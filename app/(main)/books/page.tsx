@@ -15,8 +15,10 @@ import { cn } from "@/lib/utils";
 const toJSTDate = (utcStr: string) =>
   new Date(new Date(utcStr).getTime() + 9 * 60 * 60 * 1000).toISOString().split("T")[0];
 
+// 候補本(未削除・イベント未使用)は最新この件数だけ保持し、超過分は自動で削除済みへ移動する
+const ACTIVE_KEEP = 50;
 // 削除済みの本は最新この件数だけ保持し、超過分は自動で完全削除する
-const DELETED_KEEP = 30;
+const DELETED_KEEP = 50;
 
 const ADMIN_USER_ID = "5a639e0f-b32c-41da-ab61-56c91ddb99b3";
 
@@ -125,6 +127,22 @@ export default function BooksPage() {
       const usedIds = allEvents.map((e: any) => String(e.book_id));
       setUsedBookIds(usedIds);
 
+      // 候補本(未削除・イベント未使用)は登録日の新しい順に最新 ACTIVE_KEEP 件だけ保持し、
+      // それを超えた古い本は自動で「削除済み」へ移動する
+      const candidates = allBooks
+        .filter((b: any) => !usedIds.includes(String(b.id)))
+        .sort((a: any, b: any) => ((a.created_at || "") < (b.created_at || "") ? 1 : -1));
+      const overflowActiveIds = new Set(
+        candidates.slice(ACTIVE_KEEP).map((b: any) => String(b.id))
+      );
+      if (overflowActiveIds.size > 0) {
+        supabase
+          .from("books")
+          .update({ deleted_at: new Date().toISOString() })
+          .in("id", [...overflowActiveIds])
+          .then(() => {}); // 自動アーカイブはベストエフォート
+      }
+
       const activeVotes = allVotes.filter(
         (v: any) => !usedIds.includes(String(v.book_id))
       );
@@ -152,7 +170,7 @@ export default function BooksPage() {
         setLastPastEventDate(null);
       }
 
-      setBooks(allBooks);
+      setBooks(allBooks.filter((b: any) => !overflowActiveIds.has(String(b.id))));
       setCategories(allCats);
       if (allCats.length > 0 && !newCat) setNewCat(allCats[0]);
     } catch {
@@ -429,6 +447,9 @@ export default function BooksPage() {
         >
           {showAddForm ? <><X size={16} /> 閉じる</> : <><Plus size={16} /> 新しい本を登録する</>}
         </button>
+        <p className="text-[11px] text-gray-400 mt-2 leading-relaxed">
+          💡 リストに並ぶ本は最新{ACTIVE_KEEP}冊まで。これを超えると古いものから自動的に「削除済み」へ移動します（削除済みも最新{DELETED_KEEP}冊まで保持され、古いものから完全削除）。
+        </p>
       </div>
 
       {/* Add book form */}
@@ -724,6 +745,9 @@ export default function BooksPage() {
 
           {deletedOpen && (
             <div className="border-t border-gray-100 px-4 pb-4 pt-3 space-y-3">
+              <p className="text-[11px] text-gray-400">
+                削除済みの本は最新{DELETED_KEEP}件まで保持され、古いものから自動的に完全削除されます。
+              </p>
               <input
                 type="text"
                 value={deletedQuery}
@@ -784,9 +808,6 @@ export default function BooksPage() {
                   </ul>
                 );
               })()}
-              <p className="text-[11px] text-gray-400 pt-1">
-                削除済みの本は最新{DELETED_KEEP}件まで保持され、古いものから自動的に完全削除されます。
-              </p>
             </div>
           )}
         </div>
