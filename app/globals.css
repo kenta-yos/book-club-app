@@ -97,6 +97,8 @@ html {
   font-size: 0.9375rem;
   line-height: 1.7;
   color: #1f2937;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .tiptap-editor p { margin-bottom: 0.5em; }
 .tiptap-editor p:last-child { margin-bottom: 0; }
@@ -136,6 +138,7 @@ html {
 }
 
 /* リッチテキスト表示用（読み取り専用） */
+.prose-memo { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .prose-memo p { margin-bottom: 0.4em; line-height: 1.65; }
 .prose-memo p:last-child { margin-bottom: 0; }
 .prose-memo strong { font-weight: 700; }
